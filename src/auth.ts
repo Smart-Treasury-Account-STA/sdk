@@ -82,10 +82,15 @@ export function signaturePayload(
   return hash(preimage.toXDR());
 }
 
+/** 62-bit random nonce for a `SorobanAddressCredentials.nonce` (an
+ * `Int64`, so it must stay non-negative), drawn from the platform CSPRNG
+ * (`globalThis.crypto`, Web Crypto -- browsers and Node >= 20), never
+ * `Math.random`. The layout (30 high bits, 32 low bits) matches the
+ * smart-contracts repo's scripts/execute_signer_authorized_call.py. */
 function randomNonce(): bigint {
-  // 62-bit random nonce, matching the upstream SDK's scripts/execute_signer_authorized_call.py.
-  const high = BigInt(Math.floor(Math.random() * 2 ** 30));
-  const low = BigInt(Math.floor(Math.random() * 2 ** 32));
+  const words = globalThis.crypto.getRandomValues(new Uint32Array(2));
+  const high = BigInt(words[0] & 0x3fff_ffff);
+  const low = BigInt(words[1]);
   return (high << 32n) | low;
 }
 

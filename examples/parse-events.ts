@@ -2,12 +2,17 @@
  * Fetch a submitted transaction and parse its typed contract events.
  *
  * Run: TX_HASH=... npx tsx examples/parse-events.ts
+ * Add STA_NETWORK=mainnet STA_MAINNET_RPC_URL=... for a mainnet transaction
+ * (see network.ts) -- e.g. any hash from the smart-contracts repo's
+ * docs/MAINNET_TESTING_TRANSACTIONS.md, if it is still inside your RPC
+ * provider's retention window.
  */
 import { rpc } from "@stellar/stellar-sdk";
-import { TESTNET, parseContractEvents, findEvent } from "../src/index.js";
+import { parseContractEvents, findEvent, serverFor } from "../src/index.js";
+import { selectNetwork } from "./network.js";
 
 async function main() {
-  const server = new rpc.Server(TESTNET.rpcUrl);
+  const server = serverFor(selectNetwork());
   const response = await server.getTransaction(process.env.TX_HASH!);
   if (response.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
     throw new Error(`transaction not successful: ${response.status}`);

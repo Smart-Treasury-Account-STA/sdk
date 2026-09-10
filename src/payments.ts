@@ -32,6 +32,7 @@ import {
 import { structScVal } from "./scval";
 import { buildExecutorAuthEntry, buildInvocation, buildSmartAccountAuthEntries } from "./auth";
 import type { NetworkConfig } from "./config";
+import { serverFor } from "./rpc";
 
 const DEFAULT_EXPIRATION_WINDOW_LEDGERS = 100;
 const POLL_INTERVAL_MS = 3000;
@@ -111,7 +112,7 @@ async function prepareSmartAccountCall(
   functionName: string,
   args: xdr.ScVal[],
 ): Promise<Transaction> {
-  const server = new rpc.Server(opts.net.rpcUrl);
+  const server = serverFor(opts.net);
   const latestLedger = await server.getLatestLedger();
   const signatureExpirationLedger = latestLedger.sequence + DEFAULT_EXPIRATION_WINDOW_LEDGERS;
 
@@ -259,7 +260,7 @@ export async function signAndSubmit(
   tx: Transaction,
   feeSourceKeypair: Keypair,
 ): Promise<rpc.Api.GetSuccessfulTransactionResponse> {
-  const server = new rpc.Server(net.rpcUrl);
+  const server = serverFor(net);
   tx.sign(feeSourceKeypair);
   const sendResponse = await server.sendTransaction(tx);
   if (sendResponse.status === "ERROR") {
@@ -302,7 +303,7 @@ export interface RelayerExecuteOptions {
  * `buildExecutorAuthEntry`'s doc comment in `auth.ts`).
  */
 export async function prepareRelayerExecution(opts: RelayerExecuteOptions): Promise<Transaction> {
-  const server = new rpc.Server(opts.net.rpcUrl);
+  const server = serverFor(opts.net);
   const latestLedger = await server.getLatestLedger();
   const signatureExpirationLedger = latestLedger.sequence + DEFAULT_EXPIRATION_WINDOW_LEDGERS;
 

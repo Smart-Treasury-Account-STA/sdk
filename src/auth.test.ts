@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
 
 import {
@@ -196,5 +196,48 @@ describe("buildExecutorAuthEntry", () => {
     expect(first.credentials().address().nonce().toString()).not.toBe(
       second.credentials().address().nonce().toString(),
     );
+  });
+});
+
+describe("Entry A nonce generation", () => {
+  const entryANonce = async () => {
+    const signer = Keypair.random();
+    const rootInvocation = buildInvocation({ contractId: SMART_ACCOUNT, functionName: "status", args: [] });
+    const [entryA] = await buildSmartAccountAuthEntries({
+      smartAccountId: SMART_ACCOUNT,
+      rootInvocation,
+      signerAddress: signer.publicKey(),
+      sign: signer,
+      networkPassphrase: NETWORK_PASSPHRASE,
+      signatureExpirationLedger: 1_000_100,
+    });
+    return BigInt(entryA.credentials().address().nonce().toString());
+  };
+
+  it("never draws from Math.random -- the nonce comes from a CSPRNG", async () => {
+    const spy = vi.spyOn(Math, "random");
+    try {
+      await entryANonce();
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stays within the non-negative 62-bit range Soroban's Int64 nonce field expects", async () => {
+    const max = (1n << 62n) - 1n;
+    for (let i = 0; i < 32; i++) {
+      const nonce = await entryANonce();
+      expect(nonce >= 0n, nonce.toString()).toBe(true);
+      expect(nonce <= max, nonce.toString()).toBe(true);
+    }
+  });
+
+  it("does not repeat across consecutive calls", async () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 32; i++) {
+      seen.add((await entryANonce()).toString());
+    }
+    expect(seen.size).toBe(32);
   });
 });

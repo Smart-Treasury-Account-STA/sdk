@@ -18,6 +18,7 @@
 import { Contract, TransactionBuilder, BASE_FEE, rpc, scValToNative, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 
 import type { NetworkConfig } from "./config";
+import { serverFor } from "./rpc";
 
 export interface AccountStatus {
   initialized: boolean;
@@ -88,7 +89,7 @@ async function simulateRead(
   method: string,
   args: xdr.ScVal[] = [],
 ): Promise<unknown> {
-  const server = new rpc.Server(net.rpcUrl);
+  const server = serverFor(net);
   const source = await server.getAccount(sourceAddress);
   const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: net.networkPassphrase })
     .addOperation(new Contract(contractId).call(method, ...args))
