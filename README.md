@@ -32,11 +32,19 @@ definitions, verified live — see each module's doc comment for specifics.
 ## Usage
 
 ```ts
-import { TESTNET, prepareTransferPayment, signAndSubmit, readPolicyVersion } from "sta-sdk";
+import {
+  TESTNET,
+  prepareTransferPayment,
+  signAndSubmit,
+  readPolicyVersion,
+} from "sta-sdk";
 import { Keypair } from "@stellar/stellar-sdk";
 
 const signer = Keypair.fromSecret(process.env.SIGNER_SECRET!);
-const expectedPolicyVersion = await readPolicyVersion(TESTNET, signer.publicKey());
+const expectedPolicyVersion = await readPolicyVersion(
+  TESTNET,
+  signer.publicKey(),
+);
 
 const tx = await prepareTransferPayment(
   {
@@ -74,7 +82,9 @@ and the SDK refuses to guess one for you:
 import { mainnet, MAINNET_ASSETS, readAccountStatus } from "sta-sdk";
 
 // Explicit URL, plus headers if your provider takes an API key that way.
-const net = mainnet("https://<your-rpc-provider>", { headers: { "x-api-key": "..." } });
+const net = mainnet("https://<your-rpc-provider>", {
+  headers: { "x-api-key": "..." },
+});
 
 // Or configure it once in the environment and call `mainnet()` with no
 // arguments: STA_MAINNET_RPC_URL, and optionally STA_MAINNET_RPC_HEADERS as
@@ -102,14 +112,45 @@ real, fee-paying, fund-moving transactions. Run
 
 ## Modules
 
-| Module | Exports |
-|---|---|
-| `config` | `NetworkConfig`, `TESTNET`, `MAINNET_CONTRACTS`, `MAINNET_ASSETS`, `mainnet`, `buildMainnetConfig`, `MAINNET_NETWORK_PASSPHRASE` |
-| `rpc` | `serverFor` — the one `rpc.Server` factory, applies `NetworkConfig.rpcHeaders` |
-| `auth` | `buildSmartAccountAuthEntries`, `buildExecutorAuthEntry`, auth-entry helpers |
-| `payments` | `prepareTransferPayment`, `prepareSplitPayment`, `prepareScheduledPayment`, `prepareCancelScheduledPayment`, `signAndSubmit` |
-| `events` | `parseContractEvent`, `parseContractEvents`, `findEvent` |
-| `state` | typed reads: `AccountStatus`, `ContextRule`, `ScheduledIntent`, `RecoveryRequest`, `WasmHashes` |
+| Module     | Exports                                                                                                                                                                                                                       |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`   | `NetworkConfig`, `TESTNET`, `MAINNET_CONTRACTS`, `MAINNET_ASSETS`, `mainnet`, `buildMainnetConfig`, `MAINNET_NETWORK_PASSPHRASE`                                                                                              |
+| `rpc`      | `serverFor` — the one `rpc.Server` factory, applies `NetworkConfig.rpcHeaders`                                                                                                                                                |
+| `fee`      | `inclusionFee` — the market-driven inclusion bid every `prepare*` uses by default (see [Fees](#fees))                                                                                                                         |
+| `auth`     | `buildSmartAccountAuthEntries`, `buildExecutorAuthEntry`, `buildClassicAuthEntry`, `buildInvocation`, `countAuthContexts`, `selectInvocationForAddress`, `selectAllInvocationsForAddress`                                     |
+| `payments` | `prepareTransferPayment`, `prepareSplitPayment`, `prepareScheduledPayment`, `prepareCancelScheduledPayment`, `prepareRelayerExecution`, `discoverSmartAccountInvocation`, `submitTransaction`, `signAndSubmit`, `encode*Args` |
+| `events`   | `parseContractEvent`, `parseContractEvents`, `findEvent`                                                                                                                                                                      |
+| `state`    | typed reads: `AccountStatus`, `ContextRule`, `ScheduledIntent`, `RecoveryRequest`, `WasmHashes`; `validatePolicy`, `readSignerId`                                                                                             |
+| `scval`    | `structScVal` and the scalar encoders (`addressScVal`, `i128ScVal`, `u64ScVal`, `bytesN32ScVal`, `signerDelegatedScVal`, …)                                                                                                   |
+
+## Fees
+
+`rpc.Server.prepareTransaction` sets a transaction's _resource_ fee from
+simulation but leaves the _inclusion_ bid at whatever the builder was given.
+`BASE_FEE` (100 stroops) is the protocol minimum and mainnet refuses it
+whenever there is any competition for ledger space — `txInsufficientFee`,
+before the transaction reaches a ledger. Every `prepare*` helper therefore
+bids `inclusionFee(server)`: ten times the network's recent p99 Soroban
+inclusion fee, floored at 2 000 stroops and capped at 100 000 (0.01 XLM).
+Pass `fee` in `PrepareOptions` / `RelayerExecuteOptions` to pin a bid.
+
+## Authorization trees
+
+A `smart_account` call that moves tokens — `execute_transfer_payment`,
+`execute_split_payment` — has to be authorized over a two-node tree: the
+entrypoint, and the Stellar Asset Contract's `transfer` the adapter reaches
+beneath it. An Entry A built over the entrypoint alone is refused with
+`Error(Auth, InvalidAction)`. `prepare*` discovers the tree by simulating
+the call in recording mode (`discoverSmartAccountInvocation`) and carries
+one `context_rule_id` per node (`countAuthContexts`); `contextRuleIds`
+accepts either one id, applied to every node, or exactly one per node.
+
+## Submitting from a browser
+
+`signAndSubmit` signs the envelope with a `Keypair`. A dApp whose wallet
+signs the envelope instead calls `prepare*`, hands `tx.toXDR()` to the
+wallet, and passes `new Transaction(signedXdr, net.networkPassphrase)` to
+`submitTransaction`, which does the sending and polling alone.
 
 ## Versioning against a deployment
 
@@ -118,10 +159,21 @@ WASM behind both networks is the same source at the same hashes
 (`docs/MAINNET_DEPLOYMENT.md` §3 in the smart-contracts repo; rebuild and
 compare with `scripts/verify_build.sh` there).
 
-| sta-sdk | Network | Deployment record | `smart_account` | `account_factory` |
-|---|---|---|---|---|
-| 0.2.0 | mainnet | [`MAINNET_DEPLOYMENT.md`](https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/main/docs/MAINNET_DEPLOYMENT.md) §4–§5 | `CDTE6DBM…VL7W` | `CCFIPN4T…QAAV` |
-| 0.2.0 / 0.1.x | testnet | [`TESTNET_FACTORY_DEPLOYMENT.md`](https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/main/docs/TESTNET_FACTORY_DEPLOYMENT.md) §13.2 | `CD6GY4UU…ULMQ` | `CAQQTRRY…GUZO` |
+| sta-sdk       | Network | Deployment record                                                                                                                                   | `smart_account` | `account_factory` |
+| ------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ----------------- |
+| 0.2.1         | mainnet | [`MAINNET_DEPLOYMENT.md`](https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/main/docs/MAINNET_DEPLOYMENT.md) §4–§5                 | `CDTE6DBM…VL7W` | `CCFIPN4T…QAAV`   |
+| 0.2.0 / 0.1.x | testnet | [`TESTNET_FACTORY_DEPLOYMENT.md`](https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/main/docs/TESTNET_FACTORY_DEPLOYMENT.md) §13.2 | `CD6GY4UU…ULMQ` | `CAQQTRRY…GUZO`   |
+
+0.2.1 makes `prepare*` usable against the deployed contracts and on
+mainnet: recording-mode discovery of the authorization tree with one rule
+id per node (0.2.0 built a single node, which every fund-moving call
+rejects), a market inclusion fee instead of `BASE_FEE` (which mainnet
+refuses), `submitTransaction` for wallet-signed envelopes, and the scalar
+encoders, `buildClassicAuthEntry`, `validatePolicy` and `readSignerId`
+exported so a consumer need not keep copies. Its Entry A/B bytes are pinned
+by test to the output of the Smart Treasury dApp's own construction — the
+code that moved real XLM on mainnet on 2026-09-10 — with the nonce held
+equal. No breaking API change from 0.2.0.
 
 0.2.0 replaced the `MAINNET`/`NETWORKS` placeholders from 0.1.x (both were
 `undefined` for mainnet) with `MAINNET_CONTRACTS` + `mainnet()`, added

@@ -32,10 +32,16 @@
  *   wallet (or a raw `Keypair`, server-side) actually signs, via
  *   `@stellar/stellar-sdk`'s own `authorizeEntry`.
  */
-import { Address, hash, Keypair, xdr, type SigningCallback } from "@stellar/stellar-sdk";
+import {
+  Address,
+  hash,
+  Keypair,
+  xdr,
+  type SigningCallback,
+} from "@stellar/stellar-sdk";
 import { authorizeEntry } from "@stellar/stellar-sdk";
 
-import { structScVal } from "./scval";
+import { signerDelegatedScVal, structScVal } from "./scval";
 
 export interface SubInvocationSpec {
   contractId: string;
@@ -44,13 +50,16 @@ export interface SubInvocationSpec {
   subInvocations?: xdr.SorobanAuthorizedInvocation[];
 }
 
-export function buildInvocation(spec: SubInvocationSpec): xdr.SorobanAuthorizedInvocation {
+export function buildInvocation(
+  spec: SubInvocationSpec,
+): xdr.SorobanAuthorizedInvocation {
   const fn = new xdr.InvokeContractArgs({
     contractAddress: new Address(spec.contractId).toScAddress(),
     functionName: spec.functionName,
     args: spec.args,
   });
-  const func = xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(fn);
+  const func =
+    xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(fn);
   return new xdr.SorobanAuthorizedInvocation({
     function: func,
     subInvocations: spec.subInvocations ?? [],
@@ -103,8 +112,13 @@ function randomNonce(): bigint {
  * `Signer::Delegated` wallet signs) and `buildExecutorAuthEntry` (the
  * relayer's `mark_child_executed` authorization) -- both are the same
  * mechanism pointed at a different invocation/address.
+ *
+ * Exported since 0.2.1 for calls that need a plain classic entry at a
+ * non-root node with no `smart_account` involved at all --
+ * `account_factory.deploy_account`, whose `caller.require_auth()` fires
+ * inside each sub-contract's `initialize`, is the case that needed it.
  */
-async function buildClassicAuthEntry(
+export async function buildClassicAuthEntry(
   address: string,
   invocation: xdr.SorobanAuthorizedInvocation,
   sign: Keypair | SigningCallback,
@@ -123,7 +137,12 @@ async function buildClassicAuthEntry(
     ),
     rootInvocation: invocation,
   });
-  return authorizeEntry(unsignedEntry, sign, signatureExpirationLedger, networkPassphrase);
+  return authorizeEntry(
+    unsignedEntry,
+    sign,
+    signatureExpirationLedger,
+    networkPassphrase,
+  );
 }
 
 /** Encodes `smart_account`'s `AuthPayload { signers: Map<Signer, Bytes>,
@@ -135,13 +154,16 @@ async function buildClassicAuthEntry(
  * the signature bytes are empty because `do_check_auth` does not check
  * them for a delegated signer (the wallet's classic signature on Entry B
  * is what's actually verified). */
-function smartAccountAuthPayloadScVal(signerAddress: string, contextRuleIdsScVal: xdr.ScVal): xdr.ScVal {
-  const signerKey = xdr.ScVal.scvVec([
-    xdr.ScVal.scvSymbol("Delegated"),
-    new Address(signerAddress).toScVal(),
-  ]);
+function smartAccountAuthPayloadScVal(
+  signerAddress: string,
+  contextRuleIdsScVal: xdr.ScVal,
+): xdr.ScVal {
+  const signerKey = signerDelegatedScVal(signerAddress);
   const signersMap = xdr.ScVal.scvMap([
-    new xdr.ScMapEntry({ key: signerKey, val: xdr.ScVal.scvBytes(Buffer.alloc(0)) }),
+    new xdr.ScMapEntry({
+      key: signerKey,
+      val: xdr.ScVal.scvBytes(Buffer.alloc(0)),
+    }),
   ]);
   return structScVal({
     context_rule_ids: contextRuleIdsScVal,
@@ -199,7 +221,10 @@ export async function buildSmartAccountAuthEntries(
     contextRuleIds.map((id) => xdr.ScVal.scvU32(id)),
   );
   const authDigest = hash(
-    Buffer.concat([Buffer.from(sigPayloadA), Buffer.from(contextRuleIdsScVal.toXDR())]),
+    Buffer.concat([
+      Buffer.from(sigPayloadA),
+      Buffer.from(contextRuleIdsScVal.toXDR()),
+    ]),
   );
 
   const entryA = new xdr.SorobanAuthorizationEntry({
@@ -208,7 +233,10 @@ export async function buildSmartAccountAuthEntries(
         address: new Address(opts.smartAccountId).toScAddress(),
         nonce: xdr.Int64.fromString(nonceA.toString()),
         signatureExpirationLedger: opts.signatureExpirationLedger,
-        signature: smartAccountAuthPayloadScVal(opts.signerAddress, contextRuleIdsScVal),
+        signature: smartAccountAuthPayloadScVal(
+          opts.signerAddress,
+          contextRuleIdsScVal,
+        ),
       }),
     ),
     rootInvocation: opts.rootInvocation,
@@ -263,7 +291,10 @@ export async function buildExecutorAuthEntry(
   const invocation = buildInvocation({
     contractId: opts.intentRegistryId,
     functionName: "mark_child_executed",
-    args: [xdr.ScVal.scvBytes(opts.intentId), xdr.ScVal.scvU32(opts.childSequence)],
+    args: [
+      xdr.ScVal.scvBytes(opts.intentId),
+      xdr.ScVal.scvU32(opts.childSequence),
+    ],
   });
   return buildClassicAuthEntry(
     opts.executorAddress,
@@ -272,4 +303,88 @@ export async function buildExecutorAuthEntry(
     opts.signatureExpirationLedger,
     opts.networkPassphrase,
   );
+}
+
+/**
+ * How many authorization contexts an invocation tree produces: one per
+ * node. `__check_auth` receives one `Context` per node, and the
+ * `AuthPayload` must carry one `context_rule_id` per `Context` or OZ's
+ * `do_check_auth` rejects the call. A payment moves tokens, so the SAC's
+ * `transfer` under the adapter is a second node and a second context;
+ * creating or cancelling a scheduled intent moves nothing and stays one.
+ */
+export function countAuthContexts(
+  invocation: xdr.SorobanAuthorizedInvocation,
+): number {
+  return invocation
+    .subInvocations()
+    .reduce((total, sub) => total + countAuthContexts(sub), 1);
+}
+
+/**
+ * The invocation tree a recording-mode simulation says `address` must
+ * authorize, or null when the simulation recorded nothing for it.
+ *
+ * Simulating with no auth entries puts the host in recording mode, where it
+ * reports the exact tree each address has to sign -- including nodes a
+ * caller cannot infer from the entrypoint alone, like the SAC `transfer` a
+ * treasury payment reaches through its adapter. Building the tree by hand
+ * from the entrypoint is what 0.2.0 did, and it is wrong for every
+ * fund-moving call on the deployed contracts. Source-account credentials
+ * carry no address and never match.
+ */
+export function selectInvocationForAddress(
+  entries: xdr.SorobanAuthorizationEntry[],
+  address: string,
+): xdr.SorobanAuthorizedInvocation | null {
+  for (const entry of entries) {
+    const credentials = entry.credentials();
+    if (
+      credentials.switch().value !==
+      xdr.SorobanCredentialsType.sorobanCredentialsAddress().value
+    ) {
+      continue;
+    }
+    if (
+      Address.fromScAddress(credentials.address().address()).toString() ===
+      address
+    ) {
+      return entry.rootInvocation();
+    }
+  }
+  return null;
+}
+
+/**
+ * Every invocation tree the simulation recorded for one address -- unlike
+ * `selectInvocationForAddress`, which returns only the first match.
+ *
+ * `account_factory.deploy_account`'s `caller` requires auth at six separate,
+ * sibling (non-nested) points in the call tree -- the factory's own body
+ * plus once inside each of the five sub-contracts' `initialize` -- so
+ * recording mode reports six distinct entries for the same address, each
+ * scoped to its own node. Every one needs its own signed classic entry
+ * (`buildClassicAuthEntry`).
+ */
+export function selectAllInvocationsForAddress(
+  entries: xdr.SorobanAuthorizationEntry[],
+  address: string,
+): xdr.SorobanAuthorizedInvocation[] {
+  const matches: xdr.SorobanAuthorizedInvocation[] = [];
+  for (const entry of entries) {
+    const credentials = entry.credentials();
+    if (
+      credentials.switch().value !==
+      xdr.SorobanCredentialsType.sorobanCredentialsAddress().value
+    ) {
+      continue;
+    }
+    if (
+      Address.fromScAddress(credentials.address().address()).toString() ===
+      address
+    ) {
+      matches.push(entry.rootInvocation());
+    }
+  }
+  return matches;
 }

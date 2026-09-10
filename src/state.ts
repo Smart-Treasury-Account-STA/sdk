@@ -15,10 +15,27 @@
  * `stellar-accounts` OZ crate for `ContextRule`), not reconstructed from
  * observed JSON shapes.
  */
-import { Contract, TransactionBuilder, BASE_FEE, rpc, scValToNative, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import {
+  Contract,
+  TransactionBuilder,
+  BASE_FEE,
+  rpc,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 
 import type { NetworkConfig } from "./config";
 import { serverFor } from "./rpc";
+import {
+  addressScVal,
+  bytesN32ScVal,
+  i128ScVal,
+  signerDelegatedScVal,
+  structScVal,
+  symbolScVal,
+  u32ScVal,
+  u64ScVal,
+} from "./scval";
 
 export interface AccountStatus {
   initialized: boolean;
@@ -91,7 +108,10 @@ async function simulateRead(
 ): Promise<unknown> {
   const server = serverFor(net);
   const source = await server.getAccount(sourceAddress);
-  const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: net.networkPassphrase })
+  const tx = new TransactionBuilder(source, {
+    fee: BASE_FEE,
+    networkPassphrase: net.networkPassphrase,
+  })
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(60)
     .build();
@@ -100,26 +120,9 @@ async function simulateRead(
   if (isSimulationError(simulation)) {
     throw new Error(simulation.error);
   }
-  return simulation.result?.retval ? scValToNative(simulation.result.retval) : null;
-}
-
-function u32ScVal(value: number) {
-  return nativeToScVal(value, { type: "u32" });
-}
-
-function u64ScVal(value: bigint) {
-  return nativeToScVal(value, { type: "u64" });
-}
-
-function bytesN32ScVal(value: Buffer) {
-  if (value.length !== 32) {
-    throw new Error("Expected exactly 32 bytes.");
-  }
-  return xdr.ScVal.scvBytes(value);
-}
-
-function addressScVal(value: string) {
-  return nativeToScVal(value, { type: "address" });
+  return simulation.result?.retval
+    ? scValToNative(simulation.result.retval)
+    : null;
 }
 
 /** `smart_account.status()` -- check before offering any payment action; a
@@ -129,18 +132,39 @@ export async function readAccountStatus(
   net: NetworkConfig,
   sourceAddress: string,
 ): Promise<AccountStatus> {
-  return (await simulateRead(net, sourceAddress, net.contracts.smartAccount, "status")) as AccountStatus;
+  return (await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.smartAccount,
+    "status",
+  )) as AccountStatus;
 }
 
-export async function readOwner(net: NetworkConfig, sourceAddress: string): Promise<string | null> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.smartAccount, "get_owner");
+export async function readOwner(
+  net: NetworkConfig,
+  sourceAddress: string,
+): Promise<string | null> {
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.smartAccount,
+    "get_owner",
+  );
   return typeof result === "string" ? result : null;
 }
 
 /** Rule IDs are `0..count`, not necessarily contiguous after removals --
  * check existence with `readContextRule`, don't assume. */
-export async function readContextRulesCount(net: NetworkConfig, sourceAddress: string): Promise<number> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.smartAccount, "get_context_rules_count");
+export async function readContextRulesCount(
+  net: NetworkConfig,
+  sourceAddress: string,
+): Promise<number> {
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.smartAccount,
+    "get_context_rules_count",
+  );
   return Number(result ?? 0);
 }
 
@@ -149,15 +173,27 @@ export async function readContextRule(
   sourceAddress: string,
   contextRuleId: number,
 ): Promise<ContextRule> {
-  return (await simulateRead(net, sourceAddress, net.contracts.smartAccount, "get_context_rule", [
-    u32ScVal(contextRuleId),
-  ])) as ContextRule;
+  return (await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.smartAccount,
+    "get_context_rule",
+    [u32ScVal(contextRuleId)],
+  )) as ContextRule;
 }
 
-export async function isNonceUsed(net: NetworkConfig, sourceAddress: string, nonce: bigint): Promise<boolean> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.smartAccount, "is_nonce_used", [
-    u64ScVal(nonce),
-  ]);
+export async function isNonceUsed(
+  net: NetworkConfig,
+  sourceAddress: string,
+  nonce: bigint,
+): Promise<boolean> {
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.smartAccount,
+    "is_nonce_used",
+    [u64ScVal(nonce)],
+  );
   return Boolean(result);
 }
 
@@ -165,8 +201,16 @@ export async function isNonceUsed(net: NetworkConfig, sourceAddress: string, non
  * before building a payment, never cached across a user session (a stale
  * value here causes a clean `VersionMismatch` rejection rather than
  * executing under outdated rules). */
-export async function readPolicyVersion(net: NetworkConfig, sourceAddress: string): Promise<number> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.policyEngine, "version");
+export async function readPolicyVersion(
+  net: NetworkConfig,
+  sourceAddress: string,
+): Promise<number> {
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.policyEngine,
+    "version",
+  );
   return Number(result ?? 1);
 }
 
@@ -175,9 +219,13 @@ export async function readScheduledIntent(
   sourceAddress: string,
   intentId: Buffer,
 ): Promise<ScheduledIntent> {
-  return (await simulateRead(net, sourceAddress, net.contracts.intentRegistry, "get_intent", [
-    bytesN32ScVal(intentId),
-  ])) as ScheduledIntent;
+  return (await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.intentRegistry,
+    "get_intent",
+    [bytesN32ScVal(intentId)],
+  )) as ScheduledIntent;
 }
 
 export async function isChildExecuted(
@@ -186,10 +234,13 @@ export async function isChildExecuted(
   intentId: Buffer,
   childSequence: number,
 ): Promise<boolean> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.intentRegistry, "is_child_executed", [
-    bytesN32ScVal(intentId),
-    u32ScVal(childSequence),
-  ]);
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.intentRegistry,
+    "is_child_executed",
+    [bytesN32ScVal(intentId), u32ScVal(childSequence)],
+  );
   return Boolean(result);
 }
 
@@ -199,9 +250,13 @@ export async function readRecoveryRequest(
   sourceAddress: string,
   requestId: Buffer,
 ): Promise<RecoveryRequest> {
-  return (await simulateRead(net, sourceAddress, net.contracts.recoveryManager, "request_status", [
-    bytesN32ScVal(requestId),
-  ])) as RecoveryRequest;
+  return (await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.recoveryManager,
+    "request_status",
+    [bytesN32ScVal(requestId)],
+  )) as RecoveryRequest;
 }
 
 export async function readLiveApprovalCount(
@@ -209,9 +264,13 @@ export async function readLiveApprovalCount(
   sourceAddress: string,
   requestId: Buffer,
 ): Promise<number> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.recoveryManager, "live_approval_count", [
-    bytesN32ScVal(requestId),
-  ]);
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.recoveryManager,
+    "live_approval_count",
+    [bytesN32ScVal(requestId)],
+  );
   return Number(result ?? 0);
 }
 
@@ -220,25 +279,99 @@ export async function isGuardian(
   sourceAddress: string,
   guardian: string,
 ): Promise<boolean> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.recoveryManager, "is_guardian", [
-    addressScVal(guardian),
-  ]);
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.recoveryManager,
+    "is_guardian",
+    [addressScVal(guardian)],
+  );
   return Boolean(result);
 }
 
 /** Monotonically increasing, never-cleared -- compare against a locally
  * stored "last applied" value to detect a pending guardian freeze rather
  * than treating this as a boolean. */
-export async function readGuardianFreezeEpoch(net: NetworkConfig, sourceAddress: string): Promise<number> {
-  const result = await simulateRead(net, sourceAddress, net.contracts.recoveryManager, "guardian_freeze_epoch");
+export async function readGuardianFreezeEpoch(
+  net: NetworkConfig,
+  sourceAddress: string,
+): Promise<number> {
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.recoveryManager,
+    "guardian_freeze_epoch",
+  );
   return Number(result ?? 0);
 }
 
-export async function readFactoryWasmHashes(net: NetworkConfig, sourceAddress: string): Promise<WasmHashes> {
+export async function readFactoryWasmHashes(
+  net: NetworkConfig,
+  sourceAddress: string,
+): Promise<WasmHashes> {
   return (await simulateRead(
     net,
     sourceAddress,
     net.contracts.accountFactory,
     "get_wasm_hashes",
   )) as WasmHashes;
+}
+
+/** What `policy_engine.validate_policy` checks: one operation on one
+ * asset, to one destination, for one amount, against the version the
+ * caller believes is current. */
+export interface PolicyCheck {
+  /** `"transfer"` or `"split"` -- a scheduled payment is checked as a
+   * `transfer`, which is what its execution performs. */
+  operation: string;
+  asset: string;
+  destination: string;
+  amount: bigint;
+  expectedVersion: number;
+}
+
+/**
+ * Runs `policy_engine.validate_policy` as a read, so a rejection surfaces
+ * before any signature is asked for. Resolves when the policy accepts;
+ * rejects with the host's own error (`Error(Contract, #n)` and its
+ * diagnostic) when it does not, so the caller can name the rule that
+ * refused. Recording-mode simulation records `require_auth` rather than
+ * enforcing it, so this says nothing about *who* may perform the write.
+ */
+export async function validatePolicy(
+  net: NetworkConfig,
+  sourceAddress: string,
+  check: PolicyCheck,
+): Promise<void> {
+  await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.policyEngine,
+    "validate_policy",
+    [
+      structScVal({
+        operation: symbolScVal(check.operation),
+        asset: addressScVal(check.asset),
+        destination: addressScVal(check.destination),
+        amount: i128ScVal(check.amount),
+        expected_version: u32ScVal(check.expectedVersion),
+      }),
+    ],
+  );
+}
+
+/** `smart_account.get_signer_id(Signer::Delegated(address))`. */
+export async function readSignerId(
+  net: NetworkConfig,
+  sourceAddress: string,
+  signerAddress: string,
+): Promise<number> {
+  const result = await simulateRead(
+    net,
+    sourceAddress,
+    net.contracts.smartAccount,
+    "get_signer_id",
+    [signerDelegatedScVal(signerAddress)],
+  );
+  return Number(result ?? 0);
 }
