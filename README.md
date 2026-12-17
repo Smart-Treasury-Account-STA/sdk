@@ -67,9 +67,11 @@ console.log("ledger:", result.ledger);
 ```
 
 See [`examples/`](./examples) for one runnable, documented example per
-flow: read treasury state (no keys needed), transfer, split payment,
-scheduled payment, and event parsing. Every example runs against testnet
-by default and against mainnet with `STA_NETWORK=mainnet`.
+flow: read treasury state (no keys needed), inspect the authorization tree
+a payment needs (no keys needed), transfer, split payment, scheduled
+payment, the browser flow with a wallet standing in
+(`wallet-transfer.ts`), and event parsing. Every example runs against
+testnet by default and against mainnet with `STA_NETWORK=mainnet`.
 
 ## Getting started on mainnet
 
@@ -133,17 +135,24 @@ before the transaction reaches a ledger. Every `prepare*` helper therefore
 bids `inclusionFee(server)`: ten times the network's recent p99 Soroban
 inclusion fee, floored at 2 000 stroops and capped at 100 000 (0.01 XLM).
 Pass `fee` in `PrepareOptions` / `RelayerExecuteOptions` to pin a bid.
+`examples/inspect-auth-tree.ts` prints the bid the SDK would make right now.
 
 ## Authorization trees
 
 A `smart_account` call that moves tokens — `execute_transfer_payment`,
-`execute_split_payment` — has to be authorized over a two-node tree: the
-entrypoint, and the Stellar Asset Contract's `transfer` the adapter reaches
-beneath it. An Entry A built over the entrypoint alone is refused with
-`Error(Auth, InvalidAction)`. `prepare*` discovers the tree by simulating
-the call in recording mode (`discoverSmartAccountInvocation`) and carries
-one `context_rule_id` per node (`countAuthContexts`); `contextRuleIds`
-accepts either one id, applied to every node, or exactly one per node.
+`execute_split_payment` — is authorized over a tree whose shape is not
+fixed. Often it has two nodes, the entrypoint plus the Stellar Asset
+Contract's `transfer` the adapter reaches beneath it; on some treasuries
+the inner transfer is authorized internally and only the entrypoint node
+surfaces. The count depends on how the treasury's adapters are wired, so
+the SDK discovers it rather than assuming: `prepare*` simulates the call in
+recording mode (`discoverSmartAccountInvocation`) and carries one
+`context_rule_id` per node it finds (`countAuthContexts`). 0.2.0 instead
+built a single fixed node, and every call that needed more was refused with
+`Error(Auth, InvalidAction)`. `contextRuleIds` accepts either one id,
+applied to every node, or exactly one per node.
+`examples/inspect-auth-tree.ts` prints the tree, the context count and the
+rule ids for one exact payment, without signing anything.
 
 ## Submitting from a browser
 
@@ -151,6 +160,10 @@ accepts either one id, applied to every node, or exactly one per node.
 signs the envelope instead calls `prepare*`, hands `tx.toXDR()` to the
 wallet, and passes `new Transaction(signedXdr, net.networkPassphrase)` to
 `submitTransaction`, which does the sending and polling alone.
+`examples/wallet-transfer.ts` is that flow end to end -- the
+`SigningCallback` adapter over the wallet's `signAuthEntry`, the envelope
+through its `signTransaction` -- with a `Keypair` standing in for the
+wallet so it runs in Node.
 
 ## Versioning against a deployment
 
